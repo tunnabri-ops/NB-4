@@ -1,0 +1,400 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NB-4 — procedural soft-body character playground</title>
+<style>
+  :root { color-scheme: light; --ink: #2b2823; --muted: #6f6a5f; --line: #ddd6c9;
+          --panel: #fffdf8; --accent: #c2502e; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+         background: #f3efe6; color: var(--ink); }
+  header { max-width: 920px; margin: 0 auto; padding: 28px 20px 6px; }
+  h1 { margin: 0; font-size: 30px; letter-spacing: -0.5px; }
+  header p { margin: 6px 0 0; color: var(--muted); max-width: 640px; line-height: 1.5; }
+  main { max-width: 920px; margin: 0 auto; padding: 16px 20px 40px; }
+  .stage { background: var(--panel); border: 1px solid var(--line); border-radius: 16px;
+           overflow: hidden; box-shadow: 0 10px 30px rgba(60, 50, 30, 0.08); }
+  canvas { display: block; width: 100%; height: auto; touch-action: none; cursor: grab; }
+  canvas:active { cursor: grabbing; }
+  .controls { display: grid; grid-template-columns: 1fr; gap: 14px; margin-top: 16px; }
+  @media (min-width: 720px) { .controls { grid-template-columns: 1.2fr 1fr; } }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 16px; }
+  .card h2 { margin: 0 0 10px; font-size: 13px; text-transform: uppercase;
+             letter-spacing: 0.08em; color: var(--muted); }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  button { font: inherit; font-size: 14px; padding: 8px 14px; border-radius: 999px;
+           border: 1px solid var(--line); background: #fff; color: var(--ink); cursor: pointer; }
+  button:hover { border-color: var(--accent); color: var(--accent); }
+  button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+  label.age { display: flex; justify-content: space-between; font-size: 14px; margin-bottom: 6px; }
+  label.age strong { font-variant-numeric: tabular-nums; }
+  input[type="range"] { width: 100%; accent-color: var(--accent); }
+  .scale { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); }
+  .meta { font-size: 14px; color: var(--muted); line-height: 1.6; }
+  .meta strong { color: var(--ink); }
+  code { background: #efe9db; padding: 1px 6px; border-radius: 5px; font-size: 13px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>NB-4</h1>
+  <p>One little character, drawn entirely by code — no image files. Drag its
+     cheek, poke it, splash it, make it snow, and slide its age from 8 to 90.</p>
+</header>
+<main>
+  <div class="stage"><canvas id="stage" width="800" height="600"></canvas></div>
+
+  <div class="controls">
+    <section class="card">
+      <h2>Age</h2>
+      <label class="age" for="age"><span>Slide a whole life</span><strong id="ageValue">30 years</strong></label>
+      <input id="age" type="range" min="8" max="90" step="1" value="30">
+      <div class="scale"><span>8</span><span>30</span><span>60</span><span>90</span></div>
+      <p class="meta" style="margin:12px 0 0">Head shrinks, posture stoops, hair greys
+         and thins, wrinkles arrive, and the bounce slowly leaves the body.</p>
+    </section>
+
+    <section class="card">
+      <h2>Play</h2>
+      <div class="row">
+        <button id="poke" type="button">Poke</button>
+        <button id="splash" type="button">Splash</button>
+        <button id="newChar" type="button">New character</button>
+      </div>
+      <h2 style="margin-top:18px">Weather</h2>
+      <div class="row" id="weatherRow">
+        <button type="button" data-weather="none" aria-pressed="true">None</button>
+        <button type="button" data-weather="snow" aria-pressed="false">Snow</button>
+        <button type="button" data-weather="rain" aria-pressed="false">Rain</button>
+        <button type="button" data-weather="confetti" aria-pressed="false">Confetti</button>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>Character</h2>
+      <p class="meta" style="margin:0"><strong id="charName">—</strong><br>
+         Seed <code id="charSeed">—</code> — the same seed always makes the same character.</p>
+    </section>
+
+    <section class="card">
+      <h2>Take a picture</h2>
+      <div class="row">
+        <button id="downloadSvg" type="button">Download SVG</button>
+        <button id="downloadPng" type="button">Download PNG</button>
+      </div>
+      <p class="meta" style="margin:12px 0 0">Both are rendered from the same code
+         that draws the stage — still no image files involved.</p>
+    </section>
+  </div>
+</main>
+
+<script src="/core.js"></script>
+<script>
+'use strict';
+const NB4 = window.NB4;
+const canvas = document.getElementById('stage');
+const ctx = canvas.getContext('2d');
+
+let seed = 'milo';
+let character = NB4.createCharacter({ seed, age: 30 });
+let weather = NB4.createWeather('none', seed);
+let pointer = { x: 400, y: 240, down: false };
+
+const ageInput = document.getElementById('age');
+const ageValue = document.getElementById('ageValue');
+const nameEl = document.getElementById('charName');
+const seedEl = document.getElementById('charSeed');
+
+function refreshMeta() {
+  nameEl.textContent = character.name + ', age ' + Math.round(character.age);
+  seedEl.textContent = character.seed;
+  ageValue.textContent = Math.round(character.age) + ' years';
+}
+refreshMeta();
+
+ageInput.addEventListener('input', () => {
+  NB4.applyAge(character, Number(ageInput.value));
+  refreshMeta();
+});
+
+document.getElementById('poke').addEventListener('click', () => {
+  const head = character.body.head;
+  NB4.poke(character.body, head.x + head.r * 0.7, head.y + head.r * 0.3, 560);
+});
+document.getElementById('splash').addEventListener('click', () => {
+  NB4.splash(character.body);
+});
+document.getElementById('newChar').addEventListener('click', () => {
+  seed = Math.random().toString(36).slice(2, 8);
+  character = NB4.createCharacter({ seed, age: Number(ageInput.value) });
+  weather = NB4.createWeather(weather.kind, seed);
+  refreshMeta();
+});
+document.getElementById('weatherRow').addEventListener('click', (event) => {
+  const button = event.target.closest('button[data-weather]');
+  if (!button) return;
+  weather = NB4.createWeather(button.dataset.weather, seed);
+  for (const b of document.querySelectorAll('#weatherRow button')) {
+    b.setAttribute('aria-pressed', String(b === button));
+  }
+});
+
+function stagePoint(event) {
+  const rect = canvas.getBoundingClientRect();
+  return {
+    x: (event.clientX - rect.left) / rect.width * NB4.STAGE.width,
+    y: (event.clientY - rect.top) / rect.height * NB4.STAGE.height,
+  };
+}
+
+canvas.addEventListener('pointermove', (event) => {
+  pointer = { ...stagePoint(event), down: pointer.down };
+  if (character.body.drag) {
+    NB4.dragPoint(character.body, character.body.drag.index, pointer.x, pointer.y);
+  }
+});
+canvas.addEventListener('pointerdown', (event) => {
+  canvas.setPointerCapture(event.pointerId);
+  pointer = { ...stagePoint(event), down: true };
+  let nearest = -1;
+  let best = 120;
+  character.body.points.forEach((p, i) => {
+    const d = Math.hypot(p.x - pointer.x, p.y - pointer.y);
+    if (d < best) { best = d; nearest = i; }
+  });
+  const head = character.body.head;
+  if (Math.hypot(head.x - pointer.x, head.y - pointer.y) < head.r * 1.15) {
+    // Cheek drag: grab the topmost mesh point and let the head follow.
+    nearest = 18;
+  }
+  if (nearest >= 0) NB4.dragPoint(character.body, nearest, pointer.x, pointer.y);
+  else NB4.poke(character.body, pointer.x, pointer.y, 520);
+});
+function endPointer() {
+  pointer.down = false;
+  NB4.releaseDrag(character.body);
+}
+canvas.addEventListener('pointerup', endPointer);
+canvas.addEventListener('pointercancel', endPointer);
+
+function download(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+}
+document.getElementById('downloadSvg').addEventListener('click', () => {
+  const svg = NB4.renderSVG(character, { weather });
+  download(new Blob([svg], { type: 'image/svg+xml' }),
+    'nb-4-' + character.seed + '-age' + Math.round(character.age) + '.svg');
+});
+document.getElementById('downloadPng').addEventListener('click', () => {
+  canvas.toBlob((blob) => {
+    if (blob) download(blob, 'nb-4-' + character.seed + '-age' + Math.round(character.age) + '.png');
+  }, 'image/png');
+});
+
+function drawWeather() {
+  for (const p of weather.particles) {
+    if (weather.kind === 'rain') {
+      ctx.strokeStyle = 'rgba(122,167,199,0.65)';
+      ctx.lineWidth = 1.6;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(p.x, p.y);
+      ctx.lineTo(p.x - 3, p.y + p.size);
+      ctx.stroke();
+    } else if (weather.kind === 'confetti') {
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      ctx.rotate(p.rotation);
+      ctx.fillStyle = NB4.hslToHex(p.hue, 75, 58);
+      ctx.fillRect(-p.size / 2, -p.size / 3, p.size + 3, p.size);
+      ctx.restore();
+    } else if (weather.kind === 'snow') {
+      ctx.fillStyle = 'rgba(255,255,255,0.92)';
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+}
+
+function draw(nowMs) {
+  const { morph, palette, body } = character;
+  const geo = NB4.layout(morph);
+  // The head rides the wobble of the top mesh point.
+  const top = body.points[18];
+  const head = {
+    x: geo.head.x + (top.x - top.restX) * 0.55,
+    y: geo.head.y + (top.y - top.restY) * 0.55,
+    r: geo.head.r,
+  };
+  const hairColor = NB4.blendHex(palette.hair, '#c9c9c9', morph.hairGrey);
+  const blink = NB4.blinkAmount(nowMs);
+  const look = NB4.gaze(head.x, head.y, pointer.x, pointer.y, head.r * 0.09);
+  const smile = NB4.smileAmount(character);
+
+  ctx.fillStyle = palette.background;
+  ctx.fillRect(0, 0, NB4.STAGE.width, NB4.STAGE.height);
+  ctx.fillStyle = palette.ground;
+  ctx.beginPath();
+  ctx.ellipse(400, geo.groundY + 26, 300, 46, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = 'rgba(0,0,0,0.14)';
+  ctx.beginPath();
+  ctx.ellipse(geo.body.cx, geo.groundY + 8, geo.body.rx * 1.25, 13, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Legs and shoes.
+  const legW = geo.body.rx * 0.42;
+  ctx.fillStyle = palette.pants;
+  for (const x of [geo.body.cx - legW - 7, geo.body.cx + 7]) {
+    ctx.beginPath();
+    ctx.roundRect(x, geo.groundY - 52, legW, 46, 9);
+    ctx.fill();
+  }
+  ctx.fillStyle = palette.shoes;
+  for (const x of [geo.body.cx - legW - 13, geo.body.cx + 1]) {
+    ctx.beginPath();
+    ctx.roundRect(x, geo.groundY - 12, legW + 14, 13, 6);
+    ctx.fill();
+  }
+
+  // Arms.
+  ctx.strokeStyle = palette.shirtDark;
+  ctx.lineWidth = head.r * 0.34;
+  ctx.lineCap = 'round';
+  for (const side of [-1, 1]) {
+    ctx.beginPath();
+    ctx.moveTo(geo.body.cx + side * geo.body.rx * 0.9, geo.body.cy - geo.body.ry * 0.55);
+    ctx.quadraticCurveTo(
+      geo.body.cx + side * geo.body.rx * 1.45, geo.body.cy + geo.body.ry * 0.2,
+      geo.body.cx + side * geo.body.rx * 1.18, geo.body.cy + geo.body.ry * 0.72);
+    ctx.stroke();
+  }
+
+  // Soft body: the live spring mesh as the shirt.
+  const bodyPath = new Path2D(NB4.smoothPath(body.points));
+  ctx.fillStyle = palette.shirt;
+  ctx.fill(bodyPath);
+  ctx.strokeStyle = palette.shirtDark;
+  ctx.globalAlpha = 0.35;
+  ctx.lineWidth = 3;
+  ctx.stroke(bodyPath);
+  ctx.globalAlpha = 1;
+
+  // Ears and head.
+  ctx.fillStyle = palette.skin;
+  for (const side of [-1, 1]) {
+    ctx.beginPath();
+    ctx.arc(head.x + side * head.r, head.y + head.r * 0.08, head.r * 0.2, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.beginPath();
+  ctx.arc(head.x, head.y, head.r, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Hair cap; coverage and grey come from the morph.
+  const sweep = Math.PI * (0.55 + 0.45 * morph.hairCoverage);
+  ctx.fillStyle = hairColor;
+  ctx.beginPath();
+  ctx.arc(head.x, head.y, head.r * 1.04, Math.PI * 1.5 - sweep / 2, Math.PI * 1.5 + sweep / 2);
+  ctx.arc(head.x, head.y, head.r * (1.04 - 0.34 * morph.hairCoverage),
+    Math.PI * 1.5 + sweep / 2, Math.PI * 1.5 - sweep / 2, true);
+  ctx.closePath();
+  ctx.fill();
+
+  // Forehead wrinkles.
+  ctx.strokeStyle = 'rgba(0,0,0,' + morph.wrinkleOpacity + ')';
+  ctx.lineWidth = 1.4;
+  for (let i = 0; i < morph.wrinkleCount; i++) {
+    const y = head.y - head.r * 0.52 + i * head.r * 0.11;
+    const half = head.r * (0.42 - i * 0.035);
+    ctx.beginPath();
+    ctx.moveTo(head.x - half, y);
+    ctx.quadraticCurveTo(head.x, y - head.r * 0.05, head.x + half, y);
+    ctx.stroke();
+  }
+
+  // Brows, eyes (blink + gaze), nose, cheeks, smile.
+  const eyeY = head.y - head.r * 0.05;
+  const eyeDx = head.r * 0.36;
+  const eyeR = head.r * 0.13 * morph.eyeScale;
+  ctx.strokeStyle = hairColor;
+  ctx.lineWidth = head.r * 0.045;
+  for (const side of [-1, 1]) {
+    const cx = head.x + side * eyeDx;
+    ctx.beginPath();
+    ctx.moveTo(cx - eyeR * 1.2, eyeY - eyeR * 2.1);
+    ctx.quadraticCurveTo(cx, eyeY - eyeR * 2.8, cx + eyeR * 1.2, eyeY - eyeR * 2.1);
+    ctx.stroke();
+    const open = Math.max(0.06, 1 - blink);
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.ellipse(cx, eyeY, eyeR, eyeR * open, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#26221f';
+    ctx.beginPath();
+    ctx.arc(cx + look.x, eyeY + look.y, eyeR * 0.52 * open, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.strokeStyle = 'rgba(0,0,0,0.2)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(head.x, head.y + head.r * 0.14);
+  ctx.quadraticCurveTo(head.x + head.r * 0.09, head.y + head.r * 0.3, head.x, head.y + head.r * 0.34);
+  ctx.stroke();
+
+  ctx.fillStyle = palette.cheek;
+  ctx.globalAlpha = 0.55;
+  for (const side of [-1, 1]) {
+    ctx.beginPath();
+    ctx.ellipse(head.x + side * head.r * 0.58,
+      head.y + head.r * 0.3 + morph.cheekSag, head.r * 0.2, head.r * 0.13, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+
+  const mouthY = head.y + head.r * 0.42;
+  const mouthHalf = head.r * (0.2 + smile * 0.22);
+  ctx.strokeStyle = '#7a4636';
+  ctx.lineWidth = head.r * 0.055;
+  ctx.beginPath();
+  ctx.moveTo(head.x - mouthHalf, mouthY);
+  ctx.quadraticCurveTo(head.x, mouthY + head.r * (0.05 + smile * 0.24), head.x + mouthHalf, mouthY);
+  ctx.stroke();
+
+  // Splash droplets.
+  ctx.fillStyle = 'rgba(109,179,232,0.85)';
+  for (const d of body.droplets) {
+    ctx.beginPath();
+    ctx.arc(d.x, d.y, d.r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  drawWeather();
+
+  ctx.fillStyle = '#33302b';
+  ctx.font = '600 24px system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText(character.name + ', age ' + Math.round(character.age), 400, NB4.STAGE.height - 26);
+}
+
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min(0.05, (now - last) / 1000);
+  last = now;
+  NB4.stepBody(character.body, dt);
+  NB4.stepWeather(weather, dt);
+  draw(now);
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
